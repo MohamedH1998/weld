@@ -1,5 +1,6 @@
 // The board: one canvas that fills the window, and the few controls
 // around it. Controls appear only when there is something to act on.
+import { DiagramFocus, type FocusScene } from "./DiagramFocus";
 import { takeFiles, wirePictures } from "@/live/pictures";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -7,7 +8,7 @@ import { Tooltip, TooltipProvider } from "@cloudflare/kumo/components/tooltip";
 import {
   ArrowClockwise, ArrowCounterClockwise, ArrowElbowDownRight, ArrowUpRight, ArrowsHorizontal, ArrowRight,
   AlignBottomSimple, AlignCenterHorizontalSimple, AlignCenterVerticalSimple, AlignLeftSimple, AlignRightSimple, AlignTopSimple,
-  ArrowsOutLineHorizontal, ArrowsOutLineVertical,
+  CornersOut, ArrowsOutLineHorizontal, ArrowsOutLineVertical,
   Circle, Cursor, Eye, EyeSlash, Path, Sparkle, ArrowUUpLeft, Plugs, DotsThree, CaretLeft, Prohibit, Cpu, Repeat, Diamond, DotsSix, DotsSixVertical, FilmStrip, Trash, Hand, LineSegment, Pause, Play, Shapes, Stop, TreeStructure, Minus, Plus, Rectangle, TextT, ChatCircle, TerminalWindow, Globe,
   TextAlignLeft, TextAlignCenter, TextAlignRight, GitFork, GitMerge, BezierCurve, CaretDown, Check,
 } from "@phosphor-icons/react";
@@ -87,6 +88,7 @@ export function CanvasView() {
   useSyncExternalStore(store.subscribe, store.getVersion, () => 0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const aboveRef = useRef<HTMLCanvasElement>(null);
+  const [focus, setFocus] = useState<FocusScene | null>(null);
   const [palette, setPalette] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
@@ -445,7 +447,9 @@ export function CanvasView() {
       if (typingTo && e.target instanceof HTMLElement && e.target.closest(`[data-live="${typingTo.id}"] textarea`)) typingTo = null;
     };
     window.addEventListener("focusin", tookKeys);
+    const inFocus = () => document.querySelector(".diagram-focus[open]");
     const keydown = (e: KeyboardEvent) => {
+      if (inFocus()) return;
       // what is typed into a live thing (a shell, a reply, an address) is its own, Escape included
       if (e.target instanceof HTMLElement && e.target.closest("[data-live], .palette, .settings, .smith-bubble")) return;
       // an open menu owns the keyboard (one that is already closing does not)
@@ -490,6 +494,7 @@ export function CanvasView() {
     const keyup = (e: KeyboardEvent) => editor.keyUp(e.code);
     // what the menu bar asks for: the page knows whether the board or a field should answer
     const offMenu = weld.onMenu((what) => {
+      if (inFocus()) return;
       const a = document.activeElement;
       // (an empty smith bubble is not a field to undo in: undo there is the board's, taking back what the smith did)
       // (nor is an empty reply box: undo there takes back the last thing done on the board, a thread just started included)
@@ -552,6 +557,7 @@ export function CanvasView() {
     });
     // copy, cut and paste go through the system clipboard
     const onCopy = (e: ClipboardEvent) => {
+      if (inFocus()) return;
       // (words selected anywhere in the window are what is copied, whatever is selected on the board)
       if (elsewhere(e.target) || !store.sel.size || window.getSelection()?.isCollapsed === false) return;
       e.preventDefault();
@@ -560,6 +566,7 @@ export function CanvasView() {
       if (e.type === "cut") editor.remove();
     };
     const onPaste = (e: ClipboardEvent) => {
+      if (inFocus()) return;
       if (elsewhere(e.target)) return;
       e.preventDefault();
       // a picture on the clipboard (a screenshot, an image copied from a page or the Finder) is put down as one
@@ -672,6 +679,7 @@ export function CanvasView() {
         {ready && <Agents editor={editor} />}
         {ready && <Smiths editor={editor} />}
         {ready && store.persist && <Bar editor={editor} dark={dark} />}
+        {focus && <DiagramFocus scene={focus} dark={dark} close={() => setFocus(null)} />}
         <TopBar editor={editor} onPalette={() => setPalette(true)} />
         {unsaved && <div className="top-pill pointer-events-none absolute left-1/2 top-[10px] z-40 -translate-x-1/2" data-state="error"><span className="live-dot" data-state="error" />The board couldn't be saved</div>}
 
@@ -682,7 +690,7 @@ export function CanvasView() {
         </Presence>
 
         <Presence show={ready && !quiet && !!(editor.playing?.g ?? editor.sceneGroup)} value={editor.playing?.g ?? editor.sceneGroup}>
-          {(g, leaving) => g && <Moments editor={editor} g={g} leaving={leaving} plain={!editor.motion} />}
+          {(g, leaving) => g && <Moments onFocus={setFocus} editor={editor} g={g} leaving={leaving} plain={!editor.motion} />}
         </Presence>
         <Presence show={editor.motion && ready && !quiet && !editing && !editor.playing && !editor.sceneGroup && selected.length > 0 && editor.canAnimate && store.tool === "select"} value={selected}>
           {(shapes, leaving) => <Begin editor={editor} shapes={shapes} leaving={leaving} />}
@@ -1141,7 +1149,7 @@ function Begin({ editor, shapes, leaving }: { editor: Editor; shapes: Shape[]; l
   );
 }
 /** A group's moments and everything about how it moves, in one place: one bar under the group. */
-function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id; leaving: boolean; plain?: boolean }) {
+function Moments({ onFocus, editor, g, leaving, plain = false }: { onFocus: (scene: FocusScene) => void; editor: Editor; g: Id; leaving: boolean; plain?: boolean }) {
   const store = editor.store, moments = editor.moments(g), sc = editor.scene(g), playing = editor.playing?.g === g, held = playing && editor.playing?.held !== undefined;
   // while it plays, the marker follows along
   const [, tick] = useState(0);
@@ -1180,6 +1188,11 @@ function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id;
           {running ? <Pause size={16} weight="fill" /> : <Play size={16} weight="fill" />}
         </button>
       </Tip>
+      {key("Focus diagram", "Focus diagram", undefined, () => {
+        const at = live ? Math.max(0, editor.playingAt) : sc.at;
+        editor.stop();
+        onFocus({ g, at, moments, bounds: unionOf(moments) });
+      }, <CornersOut size={16} />)}
       {live && (
         <Tip label="Stop">
           <button aria-label="Stop" onClick={() => editor.stop()} className={CELL}>
