@@ -194,14 +194,13 @@ export function CanvasView({ board, catalogue }: { board?: string; catalogue?: b
     let rest = 0;
     const frame = () => {
       editor.tick();
-      if (dirty) {
+      if (dirty || editor.needsPlaybackFrame()) {
         dirty = false;
-        // while a group plays, every frame is a new picture, and nothing is shown as selected
+        // while a group plays, nothing is shown as selected
         const th = themeFor(isDark), playing = !!editor.playing;
         // (a picture put together from tiles while the view moves is drawn exactly once it comes to rest)
         if (render(ctx, { ...editor.view, dpr }, editor.viewDoc(th), store.cam, playing ? NONE : store.sel, store.editing, editor.overlay, th, store.grid)) rest = performance.now() + 140;
         else rest = 0;
-        if (playing) dirty = true;
       } else if (rest && performance.now() >= rest) {
         rest = 0;
         dirty = true;

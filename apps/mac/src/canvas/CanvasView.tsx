@@ -230,9 +230,9 @@ export function CanvasView() {
     });
     const frame = () => {
       editor.tick();
-      if (dirty) {
+      if (dirty || editor.needsPlaybackFrame()) {
         dirty = false;
-        // while a group plays, every frame is a new picture, and nothing is shown as selected
+        // while a group plays, nothing is shown as selected
         const th = themeFor(isDark), playing = !!editor.playing;
         const doc = editor.viewDoc(th), sel = playing ? NONE : store.sel;
         // the board below the live things, and what is in hand (selection, guides) above them
@@ -251,7 +251,6 @@ export function CanvasView() {
           clearTimeout(shrink);
           if (bare) shrink = window.setTimeout(() => aboveBare && (above.width = above.height = 1), 2000);
         }
-        if (playing) dirty = true;
       }
       raf = requestAnimationFrame(frame);
     };

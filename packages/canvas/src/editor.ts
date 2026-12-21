@@ -2107,6 +2107,21 @@ export class Editor {
     this.invalidate();
     return true;
   }
+  private restingOn: Moment | null = null;
+  /** Only the playback clock can skip a paint. A camera move, a decoded picture or
+   *  any other invalidation still draws immediately, even while paused. */
+  needsPlaybackFrame(): boolean {
+    const p = this.playing;
+    if (!p || p.held !== undefined) return false;
+    if (!this.restingOn || p.until !== undefined) return true;
+    const pos = this.playbackPosition(p, performance.now() - p.t0);
+    return pos.a !== pos.b || p.moments[pos.b] !== this.restingOn;
+  }
+
+  private playbackPosition(p: NonNullable<Editor["playing"]>, ms: number) {
+    return position({ moments: p.moments, at: 0, ...(p.once ? { once: true as const } : {}) }, p.open ? Math.max(ms, p.open[0]) : ms);
+  }
+
   /** What to draw right now: the board itself, or, while a group plays, the board with that group part-way between two of its moments. */
   viewDoc(th: Theme): Doc {
     const doc = this.store.doc;
@@ -2119,7 +2134,10 @@ export class Editor {
     const ms = p.held ?? performance.now() - p.t0;
     // a preview has shown what it had to show
     if (p.until !== undefined && ms >= p.until) { this.playing = null; clock.t = null; clock.since = null; queueMicrotask(() => { this.store.emit(); this.invalidate(); }); return this.trailed(doc); }
-    const o = p.open, pos = position({ moments: p.moments, at: 0, ...(p.once ? { once: true as const } : {}) }, o ? Math.max(ms, o[0]) : ms);
+    const o = p.open, pos = this.playbackPosition(p, ms);
+    const moment = p.moments[pos.b]!;
+    // Travelling lights and busy indicators move even while their moment holds.
+    this.restingOn = pos.a === pos.b && !moment.shapes.some(s => isArrow(s) ? s.pulse || s.run : isBox(s) && s.busy) ? moment : null;
     clock.t = ms;
     // (the opening: still before its wires play, then timed from when they set off, not from an arrival it never made)
     clock.since = o && ms < o[0] ? null : o && ms < o[1] ? ms - o[0] : pos.since;
