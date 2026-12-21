@@ -22,8 +22,8 @@ set -eu
 REPO="MohamedH1998/weld"
 BUNDLE_ID="app.weld.mac"
 # The release this script installs, and the SHA-256 of its zip: written here at each release by scripts/pin-release.sh.
-VERSION="0.1.4"
-SHA256="2d23635be25338779ff8e6b5ac1fe20520951ce18c47304d94c3bd570169adeb"
+VERSION="0.1.5"
+SHA256="dfbd8fe490f8a9a7aa238970fbad22b4e7caa0cd46c15586f6d8f09cba2042ba"
 
 say() { printf '%s\n' "$*"; }
 fail() { say "weld: $*" >&2; exit 1; }
