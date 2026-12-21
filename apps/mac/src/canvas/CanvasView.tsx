@@ -30,7 +30,7 @@ import type { PointerInput } from "@weld/canvas/editor";
 import { ARROW_LABEL_SIZE, ARROW_LABEL_W, arrowLabelRect, clearTextCache, FONT, LABEL_SIZE, face, FACE_LIST, faceFonts, onFacesArrive, wrapAt, labelColor, labelWidth, LINE, labelOnLine, MONO, paintPorts, paintShape, render, setFace, setGround, setLook, themeFor, WEIGHT } from "@weld/canvas/render";
 import { bounds, boundsOf, hitTest, overlaps } from "@weld/canvas/geometry";
 import { isBasic, KINDS, LIBRARY } from "@weld/canvas/kinds";
-import { curve } from "@weld/canvas/anim";
+import { curve, imageSequence } from "@weld/canvas/anim";
 import { ACCEPTED } from "@weld/canvas/accepted";
 import { PATTERNS } from "@weld/canvas/patterns";
 import type { StampDef } from "@weld/canvas/stamps";
@@ -1259,6 +1259,9 @@ function Moments({ editor, g, dark, leaving, plain = false }: { dark: boolean; e
     editor.showMoment(g, i);
     frameMoments(editor, r);
   };
+  // A run of replacement images is one continuous control in playback.
+  // The individual moments remain available in the animation editor.
+  const sequence = imageSequence(moments);
   const play = (
     <>
       <Tip label={running ? "Pause" : "Play"}>
@@ -1271,6 +1274,20 @@ function Moments({ editor, g, dark, leaving, plain = false }: { dark: boolean; e
           {running ? <Pause size={16} weight="fill" /> : <Play size={16} weight="fill" />}
         </button>
       </Tip>
+      {sequence && plain && (
+        <>
+          <input type="range" min={0} max={moments.length - 1} value={on}
+            aria-label="Frame" aria-valuetext={`${on + 1} of ${moments.length}`}
+            className="mx-2 h-8 w-[min(38vw,200px)] cursor-pointer accent-current"
+            onChange={e => {
+              const i = e.currentTarget.valueAsNumber;
+              let ms = 0;
+              for (let j = 0; j < i; j++) ms += moments[j]!.hold + moments[j + 1]!.over;
+              editor.scrub(g, ms + moments[i]!.hold / 2);
+            }} />
+          <span className="mr-2 text-[12px] tabular-nums text-kumo-subtle">{on + 1} / {moments.length}</span>
+        </>
+      )}
       {live && !slide.current?.on && (
         <Tip label="Stop">
           <button aria-label="Stop" onClick={() => editor.stop()} className={CELL}>
@@ -1319,7 +1336,7 @@ function Moments({ editor, g, dark, leaving, plain = false }: { dark: boolean; e
       <CaretLeft size={14} weight="bold" />
     </button>
   );
-  const tabs = [...moments.flatMap((m, i) => !showing(i) ? (showing(i - 1) ? [more(`more-${i}`)] : []) : [(
+  const tabs = plain ? [] : [...moments.flatMap((m, i) => !showing(i) ? (showing(i - 1) ? [more(`more-${i}`)] : []) : [(
     <button key={m.id} role="tab" aria-selected={i === on} aria-label={`Moment ${i + 1}`} ref={i === on ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined} onClick={() => chooseMoment(i)}
       onPointerEnter={e => { if (!e.buttons && e.pointerType !== "touch" && i !== on && !playing) setPreview({ id: m.id, anchor: e.currentTarget }); }}
       onPointerLeave={() => setPreview(null)}
