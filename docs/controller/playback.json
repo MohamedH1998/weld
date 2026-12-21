@@ -1,0 +1,16 @@
+{
+  "story": {
+    "name": "Turning one click moves one moment",
+    "things": [
+      ["panel", "wheel", 0, 0, "Jog wheel", "One click", 210, 108],
+      ["segments", "moments", 380, 26, 420, [1,1,1,1], ["01","02","03","04"], 2],
+      ["caption", "note", 0, 152, "The playhead starts on the second moment."]
+    ],
+    "links": [["wire", "step", "wheel.r", "moments.l", {"text":"Step"}]],
+    "beats": [
+      {"set":{"moments":2}},
+      {"set":{"moments":3}, "run":["step"], "say":{"note":"One clockwise click advances the playhead to moment three."}},
+      {"set":{"moments":2}, "run":["step"], "say":{"note":"One counterclockwise click returns it to moment two."}}
+    ]
+  }
+}
