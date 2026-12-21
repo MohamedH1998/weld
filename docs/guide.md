@@ -53,6 +53,12 @@ under T3 Code. Weld adds itself to T3 Code as an agent. In T3 Code, open the fol
 pick **Weld** there to open, follow and answer that folder's threads, from T3 Code's phone app too. **Disconnect** takes
 it off again.
 
+## Edit a diagram on the board
+
+In animation mode, hover over another numbered moment for a preview. Click a number to edit that moment, or drag along the
+numbers and release to edit the nearest one. Pause holds an in-between frame. Pick a number to resume editing.
+With the whole diagram selected, Shift+2 frames all its moments together.
+
 ## Keys
 
 | Key | Does |

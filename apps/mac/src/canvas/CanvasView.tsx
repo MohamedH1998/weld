@@ -76,10 +76,39 @@ function Tip({ label, keys, children, side = "top" }: { label: string; keys?: st
   );
 }
 
+// The Mac composer and the moment controls both live below the drawing.
+function drawingBottom() {
+  const top = document.querySelector(".ask-col")?.getBoundingClientRect().top ?? window.innerHeight - 76;
+  return Math.max(156, top - 70);
+}
+
+class BoardEditor extends Editor {
+  override fit(ids?: Iterable<Id>) {
+    if (!ids) return super.fit();
+    const picked = new Set(ids), doc = this.store.doc;
+    const first = picked.values().next().value;
+    const group = first && doc.shapes[first]?.group;
+    // Preserve ordinary zoom-to-selection for an individual part or a mixed selection.
+    if (!group || !doc.scenes?.[group] || !doc.order.every(id => picked.has(id) === (doc.shapes[id]?.group === group))) {
+      return super.fit(picked);
+    }
+    frameMoments(this, unionOf(this.moments(group)), true);
+  }
+}
+
+function frameMoments(editor: Editor, r: Rect, fit = false) {
+  const { w } = editor.view, { x, y, z } = editor.store.cam;
+  const bottom = drawingBottom(), top = 76;
+  if (!fit && (r.x - x) * z >= 8 && (r.y - y) * z >= top &&
+      (r.x + r.w - x) * z <= w - 8 && (r.y + r.h - y) * z <= bottom) return;
+  const zoom = Math.max(.05, Math.min(fit ? 2 : z, (w - 112) / (r.w || 1), (bottom - top) / (r.h || 1)));
+  editor.flyTo({ x: r.x + r.w / 2 - w / (2 * zoom), y: r.y + r.h / 2 - (top + bottom) / (2 * zoom), z: zoom });
+}
+
 export function CanvasView() {
   // (what the person makes or changes is marked as theirs: an agent drawing on this board leaves it be unless asked)
   const editor = useMemo(() => {
-    const e = new Editor();
+    const e = new BoardEditor();
     e.store.markEdits = true;
     return e;
   }, []);
@@ -682,7 +711,7 @@ export function CanvasView() {
         </Presence>
 
         <Presence show={ready && !quiet && !!(editor.playing?.g ?? editor.sceneGroup)} value={editor.playing?.g ?? editor.sceneGroup}>
-          {(g, leaving) => g && <Moments editor={editor} g={g} leaving={leaving} plain={!editor.motion} />}
+          {(g, leaving) => g && <Moments editor={editor} g={g} dark={dark} leaving={leaving} plain={!editor.motion} />}
         </Presence>
         <Presence show={editor.motion && ready && !quiet && !editing && !editor.playing && !editor.sceneGroup && selected.length > 0 && editor.canAnimate && store.tool === "select"} value={selected}>
           {(shapes, leaving) => <Begin editor={editor} shapes={shapes} leaving={leaving} />}
@@ -1140,8 +1169,48 @@ function Begin({ editor, shapes, leaving }: { editor: Editor; shapes: Shape[]; l
     </div>
   );
 }
+/** A still, never a seek. Only paint after the pointer settles on a number. */
+function MomentPreview({ anchor, shapes, dark }: { anchor: HTMLElement; shapes: Shape[]; dark: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const canvas = ref.current!;
+    const timer = window.setTimeout(() => {
+      const ctx = canvas.getContext("2d");
+      if (!ctx || !anchor.isConnected) return;
+      const visible = shapes.filter(sh => !sh.away);
+      const doc = { shapes: Object.fromEntries(shapes.map(sh => [sh.id, sh])), order: visible.map(sh => sh.id) };
+      const r = boundsOf(doc, doc.order);
+      if (!r) return;
+      const w = window.innerWidth < 1000 ? 144 : 180, h = Math.round(w * .55), dpr = window.devicePixelRatio;
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      const z = Math.min((w - 20) / (r.w || 1), (h - 20) / (r.h || 1), 1);
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(z * dpr, 0, 0, z * dpr, ((w - r.w * z) / 2 - r.x * z) * dpr, ((h - r.h * z) / 2 - r.y * z) * dpr);
+      const t = themeFor(dark);
+      for (const sh of visible) paintShape(ctx, doc, sh, t, z);
+      paintPorts(ctx, doc, visible, t, z);
+      const a = anchor.getBoundingClientRect();
+      let left = Math.max(8, Math.min(window.innerWidth - w - 8, a.left + (a.width - w) / 2));
+      const dock = document.querySelector(".ask-bar, .ask-reader")?.getBoundingClientRect();
+      // Tuck beside the composer when the tab is near its edge, keeping captions uncovered.
+      if (dock && a.left < dock.left && dock.left >= w + 18) left = Math.min(left, dock.left - w - 10);
+      if (dock && a.right > dock.right && dock.right + w + 18 <= window.innerWidth) left = Math.max(left, dock.right + 10);
+      const below = a.bottom + 10;
+      const room = below + h <= window.innerHeight - 68 &&
+        (!dock || below + h < dock.top || left + w < dock.left || left > dock.right);
+      canvas.style.left = left + "px";
+      canvas.style.top = (room || a.top < h + 20 ? below : a.top - h - 10) + "px";
+      canvas.hidden = false;
+    }, 240);
+    return () => { clearTimeout(timer); canvas.hidden = true; };
+  }, [anchor, shapes, dark]);
+  return <canvas ref={ref} hidden aria-hidden="true" className={`pointer-events-none fixed z-50 ${PANEL}`} />;
+}
+
 /** A group's moments and everything about how it moves, in one place: one bar under the group. */
-function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id; leaving: boolean; plain?: boolean }) {
+function Moments({ editor, g, dark, leaving, plain = false }: { dark: boolean; editor: Editor; g: Id; leaving: boolean; plain?: boolean }) {
   const store = editor.store, moments = editor.moments(g), sc = editor.scene(g), playing = editor.playing?.g === g, held = playing && editor.playing?.held !== undefined;
   // while it plays, the marker follows along
   const [, tick] = useState(0);
@@ -1153,7 +1222,17 @@ function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id;
   // whether the list of parts hidden in this moment is open
   const [listed, setListed] = useState(false);
   // a drag that moves through the drawing's time by hand: where it began, and whether it has become one
-  const slide = useRef<{ x: number; on: boolean } | null>(null);
+  const slide = useRef<{ x: number; on: boolean; target: number } | null>(null);
+  const [preview, setPreview] = useState<{ id: Id; anchor: HTMLElement } | null>(null);
+  const [bottom, setBottom] = useState(drawingBottom);
+  useLayoutEffect(() => {
+    const dock = document.querySelector(".ask-col");
+    const measure = () => setBottom(drawingBottom());
+    const observer = new ResizeObserver(measure);
+    if (dock) observer.observe(dock);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+  }, []);
   // a long row of moments is shown in part: the first, the last and those around the one on show, with the rest behind "…"
   const [allTabs, setAllTabs] = useState<Id | null>(null);
   const [wide, setWide] = useState(() => typeof window === "undefined" || window.innerWidth >= 700);
@@ -1173,14 +1252,27 @@ function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id;
   // a preview of a change just made is not playing to be stopped: the controls stay as they are
   const running = playing && !held && editor.playing?.until === undefined;
   const live = playing && editor.playing?.until === undefined;
+  const r = unionOf(moments);
+  const chooseMoment = (i: number) => {
+    setPreview(null);
+    // showMoment alone ignores the original moment, even when playing or scrubbing.
+    editor.stop();
+    editor.showMoment(g, i);
+    frameMoments(editor, r);
+  };
   const play = (
     <>
       <Tip label={running ? "Pause" : "Play"}>
-        <button aria-label={running ? "Pause" : "Play"} onClick={() => (running ? editor.pause() : held ? editor.resume() : editor.play(g))} className={`${CELL} ${running ? "text-kumo-brand" : ""}`}>
+        <button aria-label={running ? "Pause" : "Play"} onClick={() => {
+          if (running) return editor.pause();
+          frameMoments(editor, r);
+          if (held) editor.resume();
+          else editor.play(g);
+        }} className={`${CELL} ${running ? "text-kumo-brand" : ""}`}>
           {running ? <Pause size={16} weight="fill" /> : <Play size={16} weight="fill" />}
         </button>
       </Tip>
-      {live && (
+      {live && !slide.current?.on && (
         <Tip label="Stop">
           <button aria-label="Stop" onClick={() => editor.stop()} className={CELL}>
             <Stop size={16} weight="fill" />
@@ -1200,6 +1292,7 @@ function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id;
     let at = marks[0]!.i as number;
     if (x >= marks[marks.length - 1]!.x) at = marks[marks.length - 1]!.i;
     else for (let k = 0; k + 1 < marks.length; k++) { const a = marks[k]!, b = marks[k + 1]!; if (x >= a.x && x < b.x) { at = a.i + ((x - a.x) / Math.max(1, b.x - a.x)) * (b.i - a.i); break; } }
+    if (slide.current) slide.current.target = Math.round(at);
     // the instant that is: moment `whole` at rest, then this far into the change to the next
     const whole = Math.min(moments.length - 1, Math.floor(at)), part = at - whole;
     let ms = 0;
@@ -1215,7 +1308,7 @@ function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id;
     return Math.min(1, ((((editor.playedMs - start) % loop) + loop) % loop) / len);
   };
   const most = wide ? 9 : 5, long = moments.length > most, opened = allTabs === g;
-  const near = Math.min(Math.max(on - Math.floor((most - 2) / 2), 1), Math.max(1, moments.length - 1 - (most - 2)));
+  const near = Math.min(Math.max((slide.current?.on ? sc.at : on) - Math.floor((most - 2) / 2), 1), Math.max(1, moments.length - 1 - (most - 2)));
   const showing = (i: number) => !long || opened || i === 0 || i === moments.length - 1 || (i >= near && i < near + most - 2);
   const more = (k: string) => (
     <button key={k} type="button" aria-label={`Show all ${moments.length} moments`} title={`Show all ${moments.length} moments`} onClick={() => setAllTabs(g)} className="ctl flex h-8 w-6 shrink-0 items-center justify-center rounded-md text-kumo-subtle hover:bg-black/[0.05] hover:text-kumo-default dark:hover:bg-white/[0.08]">
@@ -1228,7 +1321,12 @@ function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id;
     </button>
   );
   const tabs = [...moments.flatMap((m, i) => !showing(i) ? (showing(i - 1) ? [more(`more-${i}`)] : []) : [(
-    <button key={m.id} role="tab" aria-selected={i === on} aria-label={`Moment ${i + 1}`} ref={i === on ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined} onClick={() => editor.showMoment(g, i)} className={`ctl relative h-8 min-w-8 shrink-0 overflow-hidden rounded-md px-2 text-[12px] font-medium tabular-nums ${i === on ? "bg-kumo-brand text-white dark:text-[#06140e]" : "text-kumo-default hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"}`}>
+    <button key={m.id} role="tab" aria-selected={i === on} aria-label={`Moment ${i + 1}`} ref={i === on ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined} onClick={() => chooseMoment(i)}
+      onPointerEnter={e => { if (!e.buttons && e.pointerType !== "touch" && i !== on && !playing) setPreview({ id: m.id, anchor: e.currentTarget }); }}
+      onPointerLeave={() => setPreview(null)}
+      onFocus={e => { if (i !== on && !playing) setPreview({ id: m.id, anchor: e.currentTarget }); }} onBlur={() => setPreview(null)}
+      onKeyDown={e => { if (e.key === "Escape") setPreview(null); }}
+      className={`ctl relative h-8 min-w-8 shrink-0 overflow-hidden rounded-md px-2 text-[12px] font-medium tabular-nums ${i === on ? "bg-kumo-brand text-white dark:text-[#06140e]" : "text-kumo-default hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"}`}>
       {running && i === on && <span className="absolute inset-y-0 left-0 bg-white/25" style={{ width: `${filled(i) * 100}%` }} />}
       <span className="relative">{i + 1}</span>
     </button>
@@ -1275,14 +1373,16 @@ function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id;
   );
   const fade = `transition-opacity duration-150 ${leaving ? "opacity-0" : "opacity-100"}`;
   const stop = { onMouseDown: (e: React.MouseEvent) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }, onPointerDown: (e: React.PointerEvent) => e.stopPropagation() };
-  const r = unionOf(moments), z = store.cam.z, left = (r.x - store.cam.x) * z, under = (r.y + r.h - store.cam.y) * z + 14;
-  const hang = { left: Math.max(8, Math.min(left, window.innerWidth - barW - 8)), top: Math.min(window.innerHeight - 124, Math.max(8, under)), maxWidth: "calc(100vw - 16px)" };
+  const z = store.cam.z, left = (r.x - store.cam.x) * z, under = (r.y + r.h - store.cam.y) * z + 14;
+  const hang = { left: Math.max(8, Math.min(left, window.innerWidth - barW - 8)), top: Math.min(bottom + 14, Math.max(8, under)), maxWidth: "calc(100vw - 16px)" };
 
   // one bar under the group: the moments, then this moment, then the picked part
   // not animating: a drawing that moves shows only how to watch it; the moments and their timings are for animating
   if (plain) return <div ref={barRef} className={`absolute flex items-center gap-0.5 p-0.5 ${PANEL} ${fade}`} style={hang} {...stop}>{play}</div>;
   return (
     <>
+    {preview && !playing && !leaving && moments.map(m => m.id === preview.id ?
+      <MomentPreview key={m.id} anchor={preview.anchor} shapes={m.shapes} dark={dark} /> : null)}
     {listed && hiddenKey && (
       <div role="menu" aria-label="Hidden in this moment" className={`absolute flex max-h-[220px] w-[200px] flex-col overflow-y-auto p-1 ${PANEL}`} style={{ left: hang.left, ...(hang.top + 42 + Math.min(220, hiddenHere.length * 28 + 8) > window.innerHeight - 96 ? { bottom: window.innerHeight - hang.top + 6 } : { top: hang.top + 42 }) }} {...stop}>
         {hiddenHere.map((sh) => (
@@ -1299,9 +1399,14 @@ function Moments({ editor, g, leaving, plain = false }: { editor: Editor; g: Id;
         <div role="tablist" aria-label="Moments" className={`flex shrink-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] ${opened && wide ? "max-w-[min(720px,60vw)]" : "max-w-[380px]"} touch-none`}
           {...(!running ? {
             // sliding across the moments moves through time; a plain click still picks one
-            onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => { slide.current = { x: e.clientX, on: false }; },
+            onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => { setPreview(null); slide.current = { x: e.clientX, on: false, target: on }; },
             onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => { const d = slide.current; if (!d || !(e.buttons & 1)) return; if (!d.on && Math.abs(e.clientX - d.x) > 4) { d.on = true; e.currentTarget.setPointerCapture(e.pointerId); } if (d.on) glide(e.clientX, e.currentTarget); },
-            onPointerUp: () => { const d = slide.current; if (d && !d.on) slide.current = null; },
+            onPointerUp: () => {
+              const drag = slide.current;
+              if (drag?.on) chooseMoment(drag.target);
+              else slide.current = null;
+            },
+            onPointerCancel: () => { slide.current = null; editor.stop(); },
             onClickCapture: (e: React.MouseEvent) => { if (slide.current?.on) { e.stopPropagation(); e.preventDefault(); } slide.current = null; },
           } : {})}>{tabs}</div>
       </div>
