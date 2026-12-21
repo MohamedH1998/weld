@@ -5,7 +5,25 @@
 import { shade } from "./render";
 import type { Theme } from "./render";
 import { isArrow, isBox, isText } from "./types";
-import type { Arrow, Fine, Moment, Scene, Shade, Shape } from "./types";
+import type { Arrow, Box, Fine, Moment, Scene, Shade, Shape } from "./types";
+
+/** A flipbook replaces one picture in place with cuts. Leave slideshows with
+ * deliberate transitions and diagrams with moving parts on the usual timeline. */
+export function imageSequence(moments: Moment[]): Box[] | null {
+  if (moments.length < 12) return null;
+  const pictures: Box[] = [];
+  let changes = false;
+  for (const m of moments) {
+    const b = m.shapes[0], first = pictures[0];
+    if (m.shapes.length !== 1 || m.over > 16 || b?.kind !== "image" || !b.img || b.away) return null;
+    if (first) {
+      if (b.id !== first.id || b.x !== first.x || b.y !== first.y || b.w !== first.w || b.h !== first.h || b.rot !== first.rot) return null;
+      if (b.img.hash !== first.img!.hash) changes = true;
+    }
+    pictures.push(b);
+  }
+  return changes ? pictures : null;
+}
 
 export const OVER = 500, HOLD = 1200;
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);

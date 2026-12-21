@@ -60,6 +60,26 @@ export default async ({ app, page, shot }) => {
     return { median: samples[89], p95: samples[170], over25ms: samples.filter(t => t > 25).length };
   });
   console.log("Frame intervals", JSON.stringify(times));
+  await page.evaluate(async () => {
+    const e = window.__editor;
+    const view = e.viewDoc;
+    let paints = 0;
+    e.viewDoc = function (theme) { paints++; return view.call(this, theme); };
+    const frames = async n => { while (n--) await new Promise(requestAnimationFrame); };
+    try {
+      e.pause();
+      await frames(3);
+      paints = 0;
+      await frames(8);
+      if (paints) throw new Error("paused scene kept painting");
+      e.invalidate();
+      await frames(2);
+      if (!paints) throw new Error("paused scene ignored invalidation");
+      e.resume();
+    } finally {
+      e.viewDoc = view;
+    }
+  });
   await tab(1).click();
   await active(1);
   const centre = async n => {

@@ -3,7 +3,8 @@
 import {
   aabb, anchorFor, arrowPath, insideBox, bounds, boundsOf, boxAt, center, contains, dist, endPoint, hitTest, inRect, normAngle, normRect, overlaps, rotOf, toLocal, turn,
  bowHandle } from "./geometry";
-import { frame, HOLD, OVER, position, restart } from "./anim";
+import { pictureFor } from "./images";
+import { imageSequence, frame, HOLD, OVER, position, restart } from "./anim";
 import type { Theme } from "./render";
 import { arrowLabelRect, clock, emptyOverlay, stage, HANDLE, LABEL_SIZE, face, layoutText, textLayout, labelWidth, withFace, LINE, PAD, ROTATE_OUT, selectionFrame, visibleStubs } from "./render";
 import { cleanDoc, cleanShapes, fromOutside, scenesFromOutside } from "./clean";
@@ -2003,6 +2004,29 @@ export class Editor {
     if (on) this.preview(g, 1500);
     this.invalidate();
   }
+  // A late decode should repeat a picture, never replace the whole image with
+  // the empty placeholder. Keep the shape only. The image cache owns its pixels.
+  private lastPicture?: Box;
+
+  private sequencePicture(frames: Box[], i: number, once: boolean): Box {
+    const current = frames[i]!, previous = this.lastPicture;
+    const width = current.w * this.store.cam.z * (typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
+    const ready = pictureFor(current, width);
+    // Warm a small rolling window, including the loop boundary. Never queue
+    // the entire film on selection or pin its images in memory.
+    for (let offset = 1; offset <= 2; offset++) {
+      if (once && i + offset >= frames.length) break;
+      pictureFor(frames[(i + offset) % frames.length]!, width);
+    }
+    if (ready) this.lastPicture = current;
+    else if (previous && frames.includes(previous) && pictureFor(previous, width)) return previous;
+    else {
+      const still = this.store.doc.shapes[current.id];
+      if (still?.kind === "image" && pictureFor(still, width)) return still;
+    }
+    return current;
+  }
+
   // playing
   playing: { g: Id; t0: number; moments: Moment[]; doc: Doc; once?: true; held?: number; until?: number; open?: [number, number] } | null = null;
   /** Show a change just made: play into the moment on show once, then hand the board back. */
@@ -2077,7 +2101,7 @@ export class Editor {
     if (arriving) lead -= moments[sc.at]!.over;
     // …or from the moment on show standing still for a beat, so the opening picture is taken in; then the moment plays as if just arrived
     // (what runs its wires travels, and it gets its full rest) before moving on
-    const OPEN = 700, open: [number, number] | undefined = arriving ? undefined : [lead, lead + (moments[sc.at]?.hold ?? 0)];
+    const OPEN = imageSequence(moments) ? 0 : 700, open: [number, number] | undefined = arriving ? undefined : [lead, lead + (moments[sc.at]?.hold ?? 0)];
     this.playing = { g, t0: performance.now() - lead + (open ? OPEN : 0), moments, doc: this.store.doc, ...(sc.once ? { once: true as const } : {}), ...(open ? { open } : {}) };
     this.store.emit();
     this.invalidate();
@@ -2107,6 +2131,21 @@ export class Editor {
     this.invalidate();
     return true;
   }
+  private restingOn: Moment | null = null;
+  /** Only the playback clock can skip a paint. A camera move, a decoded picture or
+   *  any other invalidation still draws immediately, even while paused. */
+  needsPlaybackFrame(): boolean {
+    const p = this.playing;
+    if (!p || p.held !== undefined) return false;
+    if (!this.restingOn || p.until !== undefined) return true;
+    const pos = this.playbackPosition(p, performance.now() - p.t0);
+    return pos.a !== pos.b || p.moments[pos.b] !== this.restingOn;
+  }
+
+  private playbackPosition(p: NonNullable<Editor["playing"]>, ms: number) {
+    return position({ moments: p.moments, at: 0, ...(p.once ? { once: true as const } : {}) }, p.open ? Math.max(ms, p.open[0]) : ms);
+  }
+
   /** What to draw right now: the board itself, or, while a group plays, the board with that group part-way between two of its moments. */
   viewDoc(th: Theme): Doc {
     const doc = this.store.doc;
@@ -2119,14 +2158,18 @@ export class Editor {
     const ms = p.held ?? performance.now() - p.t0;
     // a preview has shown what it had to show
     if (p.until !== undefined && ms >= p.until) { this.playing = null; clock.t = null; clock.since = null; queueMicrotask(() => { this.store.emit(); this.invalidate(); }); return this.trailed(doc); }
-    const o = p.open, pos = position({ moments: p.moments, at: 0, ...(p.once ? { once: true as const } : {}) }, o ? Math.max(ms, o[0]) : ms);
+    const o = p.open, pos = this.playbackPosition(p, ms);
+    const moment = p.moments[pos.b]!;
+    // Travelling lights and busy indicators move even while their moment holds.
+    this.restingOn = pos.a === pos.b && !moment.shapes.some(s => isArrow(s) ? s.pulse || s.run : isBox(s) && s.busy) ? moment : null;
     clock.t = ms;
     // (the opening: still before its wires play, then timed from when they set off, not from an arrival it never made)
     clock.since = o && ms < o[0] ? null : o && ms < o[1] ? ms - o[0] : pos.since;
     // what runs a wire belongs to the moment arriving, from the start of its arrival
     const to = new Map(p.moments[pos.b]!.shapes.map((sh) => [sh.id, sh]));
     const wraps = pos.b === 0 && pos.a === p.moments.length - 1 && pos.a > 0;
-    const shapes = (wraps ? restart(p.moments[pos.a]!, p.moments[0]!, pos.t) : frame(th, p.moments[pos.a]!, p.moments[pos.b]!, pos.t)).map((sh) => { const b = to.get(sh.id); if (!isArrow(sh) || !b || !isArrow(b) || (sh.run === b.run && sh.heads === b.heads)) return sh; const { run: _r, ...rest } = sh; return (b.run ? { ...rest, heads: b.heads, run: b.run } : { ...rest, heads: b.heads }) as Shape; });
+    const frames = imageSequence(p.moments);
+    const shapes = frames ? [this.sequencePicture(frames, pos.b, !!p.once)] : (wraps ? restart(p.moments[pos.a]!, p.moments[0]!, pos.t) : frame(th, p.moments[pos.a]!, p.moments[pos.b]!, pos.t)).map((sh) => { const b = to.get(sh.id); if (!isArrow(sh) || !b || !isArrow(b) || (sh.run === b.run && sh.heads === b.heads)) return sh; const { run: _r, ...rest } = sh; return (b.run ? { ...rest, heads: b.heads, run: b.run } : { ...rest, heads: b.heads }) as Shape; });
     // (heads belong to the moment arriving too: a wire that has stopped playing loses its head with its run, not a beat later)
     const mine = new Set(this.members(doc, p.g).map((sh) => sh.id));
     // only the group played moves: the rest of the board stays as it stands
@@ -2171,7 +2214,7 @@ export class Editor {
   /** Which moment playing is on, or heading to. */
   get playingAt(): number {
     const p = this.playing;
-    return p ? position({ moments: p.moments, at: 0 }, p.held ?? performance.now() - p.t0).b : -1;
+    return p ? position({ moments: p.moments, at: 0, ...(p.once ? { once: true as const } : {}) }, p.held ?? Math.max(p.open?.[0] ?? 0, performance.now() - p.t0)).b : -1;
   }
 
   order(where: "front" | "back") {
