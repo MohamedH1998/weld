@@ -1,0 +1,19 @@
+{
+  "story": {
+    "name": "Playback controller ideas",
+    "things": [
+      ["panel","hub",330,142,"Playback console","Design ideas",240,108],
+      ["panel","feel",330,0,"Touch","Detents and a soft stop",240,82],
+      ["panel","move",0,155,"Navigation","Step or scrub",210,82],
+      ["panel","play",690,155,"Playback","Loop a passage",210,82],
+      ["panel","access",330,300,"Accessibility","Raised key markers",240,82]
+    ],
+    "links": [
+      ["wire","a","hub.t","feel.b",{"plain":true}],
+      ["wire","b","hub.l","move.r",{"plain":true}],
+      ["wire","c","hub.r","play.l",{"plain":true}],
+      ["wire","d","hub.b","access.t",{"plain":true}]
+    ],
+    "beats": [{"on":["hub"]}]
+  }
+}

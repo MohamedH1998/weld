@@ -35,6 +35,9 @@ Everything Weld starts is given a `weld` command. Agents are told about it, and 
 | `weld guide find <words>` | Find the catalogue's diagrams closest to a subject, to start from |
 | `weld click`, `weld type` | Use a page the agent opened, to check its own work |
 
+For diagrams and mind maps, agents use Weld’s own editable components. For illustrations of product ideas and physical objects,
+you can give agents a local copy of Plotter. See [one controller, three drawings](controller/README.md) for setup and examples.
+
 ## Agents
 
 | Agent | How it runs |
