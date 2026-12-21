@@ -1,9 +1,9 @@
 // What sits around the board: the strip the window is carried by, a
 // count of what is working and what is waiting, and a list to jump by.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ChatCircle, FrameCorners, Globe, GearSix, MagnifyingGlass, Plus, Stack, TerminalWindow } from "@phosphor-icons/react";
+import { ChatCircle, FlowArrow, FrameCorners, Globe, GearSix, MagnifyingGlass, Plus, Stack, TerminalWindow } from "@phosphor-icons/react";
 import type { Editor } from "@weld/canvas/editor";
-import type { Box, Id } from "@weld/canvas/types";
+import type { Box, Doc, Id } from "@weld/canvas/types";
 import { folderName, agentName } from "./bridge";
 import { addLive, goTo, hueOf, liveInOrder } from "./place";
 import { PeekBody } from "./Agents";
@@ -177,6 +177,33 @@ interface Row {
   run: () => void;
 }
 
+function labelText(text: string) {
+  return text.trim().replace(/\s{2,}|[\n\r\t]/g, " ");
+}
+
+// The board holds the current moment, including edits that may not be in the saved moments yet.
+// Keep the lookup only while Jump is open. Panning and typing can reuse it.
+function boardPlaces(doc: Doc) {
+  const frames: Box[] = [];
+  const diagrams = new Map<Id, { ids: Id[]; labels: { text: string; lower: string }[] }>();
+  for (const id of doc.order) {
+    const shape = doc.shapes[id];
+    if (!shape || shape.away) continue;
+    if ((shape.kind === "frame" || shape.kind === "boundary") && shape.text.trim()) frames.push(shape);
+    const group = shape.group;
+    if (!group || !doc.scenes?.[group]) continue;
+    let diagram = diagrams.get(group);
+    if (!diagram) {
+      diagram = { ids: [], labels: [] };
+      diagrams.set(group, diagram);
+    }
+    diagram.ids.push(id);
+    const text = labelText(shape.text);
+    if (text) diagram.labels.push({ text, lower: text.toLowerCase() });
+  }
+  return { frames, diagrams };
+}
+
 export function Palette({ editor, close, leaving }: { editor: Editor; close: () => void; leaving: boolean }) {
   const { boxes, stateOf, nameOf, subOf } = useLive(editor);
   const [q, setQ] = useState("");
@@ -186,6 +213,8 @@ export function Palette({ editor, close, leaving }: { editor: Editor; close: () 
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => field.current?.focus(), []);
+  const doc = editor.store.doc;
+  const { frames, diagrams } = useMemo(() => boardPlaces(doc), [doc]);
   const rows = useMemo<Row[]>(() => {
     const order: Record<State, number> = { ready: 0, error: 1, working: 2, quiet: 3 };
     const things: Row[] = [...boxes]
@@ -197,18 +226,24 @@ export function Palette({ editor, close, leaving }: { editor: Editor; close: () 
     // (a new thread is asked for in the bar)
     const make = (kind: LiveKind, name: string, keys: string): Row => ({ key: `new:${kind}`, icon: <Plus size={15} />, name, sub: keys, run: () => (kind === "thread" ? void window.dispatchEvent(new Event("weld:ask")) : void addLive(editor, kind)) });
     const acts: Row[] = [make("thread", "New thread", "⌘N"), make("terminal", "New terminal", "⌘T"), make("browser", "New page", "⌘B"), { key: "fit", icon: <MagnifyingGlass size={15} />, name: "See everything", sub: "⌘1", run: () => editor.fit() }];
-    // a named frame drawn round some work is a place to go back to
-    const places: Row[] = editor.store.doc.order
-      .map((id) => editor.store.doc.shapes[id])
-      .filter((s): s is Box => !!s && (s.kind === "frame" || s.kind === "boundary") && !!s.text.trim())
+    const needle = q.trim().toLowerCase();
+    // A frame that belongs to a matching diagram should not appear twice.
+    const places: Row[] = frames
+      .filter((f) => !needle || !f.group || !diagrams.has(f.group) || !labelText(f.text).toLowerCase().includes(needle))
       .map((f) => ({ key: f.id, icon: <FrameCorners size={15} />, name: f.text.trim(), sub: "area", run: () => editor.fit([f.id]) }));
     // the other boards, and a new one
     const others: Row[] = boards.filter((b) => !b.current).map((b) => ({ key: `board:${b.id}`, icon: <Stack size={15} />, name: b.name, sub: "board", state: b.waiting ? "ready" : b.working ? "working" : undefined, run: () => void openBoard(editor, b.id) }));
     const all = [...things, ...places, ...others, ...acts, { key: "new:board", icon: <Plus size={15} />, name: "New board", sub: "", run: () => void newBoard(editor) }, { key: "settings", icon: <GearSix size={15} />, name: "Settings", sub: "⌘,", run: () => void window.dispatchEvent(new Event("weld:settings")) }, { key: "settings:agents", icon: <GearSix size={15} />, name: "Agents", sub: "enable Claude, Codex and others", run: () => void window.dispatchEvent(new Event("weld:settings")) }, { key: "settings:t3", icon: <GearSix size={15} />, name: "Connect T3 Code", sub: "T3", run: () => void window.dispatchEvent(new Event("weld:settings")) }];
-    const needle = q.trim().toLowerCase();
-    return needle ? all.filter((r) => `${r.name} ${r.sub}`.toLowerCase().includes(needle)) : all;
+    if (!needle) return all;
+    const matches = all.filter((r) => `${r.name} ${r.sub}`.toLowerCase().includes(needle));
+    for (const [group, { ids, labels }] of diagrams) {
+      const hit = labels.find(l => l.lower === needle) ?? labels.find(l => l.lower.includes(needle));
+      if (!hit) continue;
+      matches.push({ key: `diagram:${group}`, icon: <FlowArrow size={15} />, name: hit.text, sub: "diagram", run: () => editor.fit(ids) });
+    }
+    return matches;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boxes, q, states, boards]);
+  }, [boxes, q, states, boards, frames, diagrams]);
   useEffect(() => setAt(0), [q]);
   useEffect(() => {
     list.current?.querySelector(`[data-i="${at}"]`)?.scrollIntoView({ block: "nearest" });
@@ -228,7 +263,7 @@ export function Palette({ editor, close, leaving }: { editor: Editor; close: () 
           ref={field}
           value={q}
           spellCheck={false}
-          placeholder="Jump to a thread, terminal, page or board"
+          placeholder="Jump to a diagram, thread, terminal, page or board"
           aria-label="Jump to"
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
