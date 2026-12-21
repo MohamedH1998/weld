@@ -58,7 +58,7 @@ it off again.
 | Key | Does |
 | --- | --- |
 | ⌘N, ⌘T, ⌘B | New thread, terminal, page |
-| ⌘K | Jump to anything by name, or to another board |
+| ⌘K | Jump by name, find a diagram by a label in its current moment, or switch boards |
 | ⌘J | Next thread that is ready or stopped |
 | ⌘I | Ask a smith |
 | ⌘1, ⌘0 | See everything; the selected thing at full size |
