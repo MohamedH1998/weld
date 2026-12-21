@@ -53,14 +53,11 @@ under T3 Code. Weld adds itself to T3 Code as an agent. In T3 Code, open the fol
 pick **Weld** there to open, follow and answer that folder's threads, from T3 Code's phone app too. **Disconnect** takes
 it off again.
 
-## Watch a diagram
+## Edit a diagram on the board
 
-Select a diagram and press **Focus diagram** beside Play. The viewer opens paused on the current moment. The framing stays
-fixed as the drawing changes. Pick a preview to jump to a moment, or use the left and right arrows. Home and End go to
-the first and last moments. Space plays or pauses. Playback stops at the end, where Space replays from the beginning.
-
-Press Escape or **Back to board** to return to your selection. Focus shows a snapshot. If an agent changes the diagram
-while you watch, reopen it to see the changes.
+In animation mode, hover over another numbered moment for a preview. Click a number to edit that moment, or drag along the
+numbers and release to edit the nearest one. Pause holds an in-between frame. Pick a number to resume editing.
+With the whole diagram selected, Shift+2 frames all its moments together.
 
 ## Keys
 
