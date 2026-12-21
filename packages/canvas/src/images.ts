@@ -44,7 +44,7 @@ function trim() {
   }
 }
 
-async function decode(hash: string, ext: string, preview: boolean): Promise<Src | null> {
+async function decode(hash: string, ext: string, preview: boolean, resize?: ImageBitmapOptions): Promise<Src | null> {
   const buf = await reader?.(hash, ext, preview);
   if (!buf) return null;
   if (ext === "svg") {
@@ -62,14 +62,15 @@ async function decode(hash: string, ext: string, preview: boolean): Promise<Src 
       URL.revokeObjectURL(url);
     }
   }
-  return createImageBitmap(new Blob([buf as BlobPart]));
+  const blob = new Blob([buf as BlobPart]);
+  return resize ? createImageBitmap(blob, resize) : createImageBitmap(blob);
 }
 
-function load(key: string, hash: string, ext: string, preview: boolean): Entry {
+function load(key: string, hash: string, ext: string, preview: boolean, resize?: ImageBitmapOptions): Entry {
   let done!: (s: Src | null) => void;
   const e: Entry = { src: null, loading: true, bytes: 0, used: performance.now(), ready: new Promise((r) => (done = r)), pins: 0 };
   cache.set(key, e);
-  void decode(hash, ext, preview).then(
+  void decode(hash, ext, preview, resize).then(
     (src) => {
       e.loading = false;
       done(src);
@@ -118,15 +119,23 @@ export async function drawFull(b: Box, draw: () => void): Promise<void> {
 export function pictureFor(b: Box, screenW: number): Src | null {
   const img = b.img;
   if (!img) return null;
-  const small = !full && img.ext !== "svg" && img.preview && screenW <= PREVIEW * 1.1;
-  const want = `${img.hash}:${small ? "p" : "f"}`, other = `${img.hash}:${small ? "f" : "p"}`;
-  const e = cache.get(want);
-  if (!e) load(want, img.hash, img.ext, !!small);
-  else e.used = performance.now();
-  if (e?.src) return e.src;
-  // (meanwhile, whichever is ready)
-  const o = cache.get(other);
-  return o?.src ?? null;
+  // A board full of tiny pictures can evict its own visible pictures on every redraw, even
+  // with 1024px previews. Keep smaller decodes for the overview. Use the longest edge so
+  // a tall picture gets enough pixels too, and let the decoder preserve its aspect ratio.
+  const edge = screenW * Math.max(1, b.h / b.w);
+  const raster = !full && img.ext !== "svg";
+  const preview = !!(raster && img.preview && edge <= PREVIEW * 1.1);
+  const size = edge <= 256 ? 256 : 512;
+  const thumb = raster && edge <= size && Math.max(img.w, img.h) > size;
+  const key = (tier: string | number) => img.hash + ":" + tier;
+  const want = key(thumb ? size : preview ? "p" : "f");
+  const e = cache.get(want) ?? load(want, img.hash, img.ext, preview,
+    thumb ? (img.w >= img.h ? { resizeWidth: size } : { resizeHeight: size }) : undefined);
+  e.used = performance.now();
+  if (e.src || !raster) return e.src;
+  // Keep the previous resolution on screen while zooming.
+  return cache.get(key("f"))?.src ?? cache.get(key("p"))?.src ??
+    cache.get(key(512))?.src ?? cache.get(key(256))?.src ?? null;
 }
 
 /** Wait until a picture is decoded at full size (to put it in an export or a crop). */

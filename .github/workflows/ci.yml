@@ -34,6 +34,7 @@ jobs:
       - run: pnpm build
       # the app itself, opened and used, on the dev build (no agent credentials: a mock agent stands in)
       - run: pnpm smoke
+      - run: WELD_SEED=0 node scripts/shot.mjs out/photo-pan test/photo-pan.mjs
       - run: WELD_SEED=0 node scripts/shot.mjs out/jump test/jump-diagrams.mjs
       # the Edit menu's keys while words are being written in a shape (Select All, Undo, Redo)
       - run: WELD_SEED=0 node scripts/shot.mjs out/keys test/keys.mjs
